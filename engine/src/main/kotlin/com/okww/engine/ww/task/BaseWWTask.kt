@@ -45,6 +45,12 @@ val UPDATE_RESTART = Regex("游戏即将重启|遊戲即將重啟|game (?:will|i
 val UPDATE_CONFIRM = Regex("^(确认|確認|确定|確定|Confirm|OK)$", RegexOption.IGNORE_CASE)
 val RECHALLENGE_TEXT = Regex("^\\s*(?:重新挑战|重新挑戰|再次挑战|再次挑戰|Rechallenge)\\s*$", RegexOption.IGNORE_CASE)
 
+/** Title of the result screen of a team challenge the team lost. */
+val CHALLENGE_FAILED_TEXT = Regex("(?:挑战失败|挑戰失敗|Challenge\\s*Failed)", RegexOption.IGNORE_CASE)
+
+/** Its Exit button (the other one is Restart). */
+val CHALLENGE_EXIT_TEXT = Regex("^\\s*(?:退出|退出副本|退出挑战|退出挑戰|離開|离开|Exit)\\s*$", RegexOption.IGNORE_CASE)
+
 /** Team screen criteria (team_close scales on hover, team_start_challenge does not). */
 val TEAM_SCREEN_FEATURES = listOf("team_start_challenge", "team_close")
 const val BOOK_SCROLL_X = 0.973
@@ -230,8 +236,12 @@ open class BaseWWTask : BaseTask() {
         var mv = move
         val dt: Double
         if (x == -1.0 && y == -1.0) {
-            cx = widthOfScreen(0.5).toDouble()
-            cy = heightOfScreen(0.5).toDouble()
+            // MOBILE-HUD: on PC a left click anywhere in the game is a normal attack, hence the centre; the phone
+            // ignores taps on the empty screen. (-1, -1) goes through: MobileInteraction taps the attack button.
+            if (executor.interaction !is MobileInteraction) {
+                cx = widthOfScreen(0.5).toDouble()
+                cy = heightOfScreen(0.5).toDouble()
+            }
             mv = false
             dt = 0.01
         } else {
@@ -240,10 +250,7 @@ open class BaseWWTask : BaseTask() {
         return super.click(cx, cy, moveBack, name, interval, mv, dt, afterSleep, key, hcenter, vcenter)
     }
 
-    /**
-     * MOBILE-HUD: PC middle mouse = recentre camera / toggle enemy lock-on. MobileInteraction ignores the middle
-     * button, so this is currently a no-op touch-wise; replace with the mobile lock-on / camera reset.
-     */
+    /** MOBILE-HUD: PC middle mouse = recentre camera / toggle enemy lock-on; MobileInteraction taps the lock-on button. */
     override fun middleClick(x: Double, y: Double, downTime: Double, afterSleep: Double, interval: Double): Boolean =
         super.middleClick(x, y, downTime, afterSleep, interval)
 
@@ -377,7 +384,7 @@ open class BaseWWTask : BaseTask() {
             }
             else {
                 logger.debug("switch: no visible portrait for slot $key ${scene.team.members}")
-                scene.team.portraitMissing(slot)
+                scene.team.portraitMissing(this, slot)
             }
             if (afterSleep > 0) sleep(afterSleep)
             return box != null
@@ -615,6 +622,7 @@ open class BaseWWTask : BaseTask() {
         if (esc) {
             if (dismissRewardPopup()) return false
             if (leaveGarden()) return false
+            if (leaveChallengeFailed()) return false
             if (executor.interaction is MobileInteraction && WWGlobals.gameStarting()) {
                 // Phone: BACK on the splash / Kuro SDK login screens quits the game; wait for the login screen or HUD
                 logDebug("game starting, waiting without BACK")
@@ -626,6 +634,28 @@ open class BaseWWTask : BaseTask() {
             return false
         }
         return false
+    }
+
+    /**
+     * The Exit button of the "Challenge Failed" screen, null when that screen is not shown. A team challenge (Nightmare
+     * or Tacet Discord nest, Tacet Field, realm) shows it when the whole team is down: Exit / Restart, "Leaving in
+     * 300s". Only Exit is ever returned.
+     */
+    fun challengeFailedExit(): Box? {
+        if (MobileHud.hudVisible(this)) return null
+        if (ocr(0.3, 0.2, 0.7, 0.4, match = CHALLENGE_FAILED_TEXT).isEmpty()) return null
+        return ocr(0.25, 0.79, 0.5, 0.91, match = CHALLENGE_EXIT_TEXT).firstOrNull()
+    }
+
+    /**
+     * Phone: leaves the "Challenge Failed" screen through Exit. The screen ignores BACK: a task sending BACK there gets
+     * nowhere until its 300 s countdown ends.
+     */
+    open fun leaveChallengeFailed(): Boolean {
+        val exit = challengeFailedExit() ?: return false
+        logInfo(tr("Challenge failed: the team was defeated. Leaving the challenge."), notify = true)
+        click(exit, afterSleep = 2.0)
+        return true
     }
 
     /** Phone: steps out of the garden mini-game, whose pages all ignore BACK (see [GardenTask.leaveStep]). */

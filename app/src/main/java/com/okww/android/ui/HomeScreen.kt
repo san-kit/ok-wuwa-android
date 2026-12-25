@@ -50,7 +50,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Memory
-import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -66,14 +65,12 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -91,7 +88,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -136,6 +132,7 @@ fun HomeScreen(app: App, onOpen: (Dest) -> Unit = {}) {
     val phase by controller.phase.collectAsStateWithLifecycle()
     val mismatch by controller.versionMismatch.collectAsStateWithLifecycle()
     val lastError by client.lastError.collectAsStateWithLifecycle()
+    val engineStopped by client.engineStopped.collectAsStateWithLifecycle()
     val taskInfo by client.taskInfo.collectAsStateWithLifecycle()
     val root by controller.root.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -170,6 +167,7 @@ fun HomeScreen(app: App, onOpen: (Dest) -> Unit = {}) {
                 log = current?.let { (taskInfo[it.id] ?: it.info)["Log"]?.displayString() },
                 gameInstalled = installed,
                 lastError = lastError,
+                engineStopped = engineStopped,
                 onStartEngine = controller::start,
                 onLaunchGame = { launchGame(context, pkg)?.let(messenger) },
                 onPauseToggle = { scope.launch { (if (st?.paused == true) client.resume() else client.pause())?.let(messenger) } },
@@ -256,9 +254,12 @@ fun StatusHero(
     onPauseToggle: () -> Unit,
     onStop: () -> Unit,
     onPreview: () -> Unit,
+    /** Reconnecting, but the engine process is gone (connections refused). */
+    engineStopped: Boolean = false,
 ) {
     val connected = status == ConnectionStatus.Connected
     val paused = state?.paused == true
+    val stopped = engineStopped && status == ConnectionStatus.Reconnecting
     val busy = phase is EnginePhase.Working
     val inFront = state?.game?.inFront == true
     val color = engineColor(status, state)
@@ -276,6 +277,10 @@ fun StatusHero(
         }
         status == ConnectionStatus.Connecting -> {
             headline = "Connecting"; supporting = "Waiting for the engine to answer…"
+        }
+        stopped -> {
+            headline = "Engine stopped"
+            supporting = "The engine isn't running any more. Start it again; its last output is under Engine and game › engine.out."
         }
         status == ConnectionStatus.Reconnecting -> {
             headline = "Reconnecting"; supporting = "Lost the connection to the engine, retrying." + (lastError?.let { "\n$it" } ?: "")
@@ -359,7 +364,7 @@ fun StatusHero(
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     when {
-                        status == ConnectionStatus.Idle ->
+                        status == ConnectionStatus.Idle || stopped ->
                             AppButton("Start engine", onStartEngine, icon = Icons.Rounded.PowerSettingsNew, enabled = !busy)
                         !connected -> Unit
                         current != null -> {

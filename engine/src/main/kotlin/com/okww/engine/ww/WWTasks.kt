@@ -124,7 +124,7 @@ object WWTasks {
             "fight" -> {
                 val c = combatProbe ?: ProbeCombatTask().also { it.attachForProbe(engine.probeExecutor); combatProbe = it }
                 if (args["reset"]?.toString() == "true") {
-                    c.scene.team.reset(); c.chars = mutableListOf(null, null, null)
+                    c.scene.team.reset(); c.clearChars()
                 }
                 val team = c.inTeam()
                 if (team.inTeam && (c.chars.all { it == null } || args["load"]?.toString() == "true")) c.loadChars()

@@ -3,6 +3,7 @@ package com.okww.engine.ww.hud
 import com.okww.engine.core.Box
 import com.okww.engine.core.pyRound
 import com.okww.engine.task.BaseTask
+import com.okww.engine.ww.Labels
 import com.okww.engine.ww.WWGame
 import org.opencv.core.Mat
 
@@ -71,10 +72,18 @@ object MobileHud {
     fun findGlyph(t: BaseTask, name: String, threshold: Double = 0.7): Box? =
         t.findOne(name, horizontalVariance = 0.01, verticalVariance = 0.02, threshold = threshold, frameProcessor = binarizeWhite)
 
-    /** The world HUD is on screen (not in a menu, dialog, cut-scene or ultimate animation). */
+    /**
+     * The world HUD is on screen (not in a menu, dialog, cut-scene or ultimate animation). The revival item popup (a
+     * downed member's portrait tapped, or a member died) only dims the HUD on the phone, where on PC it hides it: the
+     * glyphs still match behind it, so it is checked here. Without it the "character dead" checks (popup shown and HUD
+     * gone) never fired: a task tapped the downed member's portrait again and again and fought on behind the popup.
+     */
     fun hudVisible(t: BaseTask): Boolean = t.executor.scene.cached("mhud.visible") {
-        findGlyph(t, "mhud_dodge") != null || findGlyph(t, "mhud_jump") != null
+        (findGlyph(t, "mhud_dodge") != null || findGlyph(t, "mhud_jump") != null) && !revivePopup(t)
     }
+
+    /** The "Select a Revival Item" popup is open. */
+    fun revivePopup(t: BaseTask): Boolean = t.findOne(Labels.revive_confirm_hcenter_vcenter, threshold = 0.8) != null
 
     fun portraitBox(t: BaseTask, slot: Int): Box = refBox(t, portraitRef[slot], "portrait_$slot")
 

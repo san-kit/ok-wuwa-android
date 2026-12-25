@@ -84,6 +84,13 @@ class EngineClient(private val host: String = "127.0.0.1") {
     private val _lastError = MutableStateFlow<String?>(null)
     val lastError: StateFlow<String?> = _lastError.asStateFlow()
 
+    private val _engineStopped = MutableStateFlow(false)
+    /**
+     * While reconnecting: the last attempts were refused, so nothing listens on the port and the engine process is
+     * gone (it crashed or was killed). Retrying alone won't bring it back; it has to be started again.
+     */
+    val engineStopped: StateFlow<Boolean> = _engineStopped.asStateFlow()
+
     @Volatile private var token: String = ""
     @Volatile private var port: Int = ENGINE_PORT
     private var loopJob: Job? = null
@@ -116,7 +123,8 @@ class EngineClient(private val host: String = "127.0.0.1") {
         val changed = token != this.token || port != this.port
         this.token = token
         this.port = port
-        if (loopJob?.isActive == true && !changed) return
+        // while reconnecting the loop may be sleeping up to 8 s: a freshly started engine is tried right away
+        if (loopJob?.isActive == true && !changed && _status.value != ConnectionStatus.Reconnecting) return
         loopJob?.cancel()
         activeSession?.close()
         loopJob = scope.launch { connectionLoop() }
@@ -129,6 +137,7 @@ class EngineClient(private val host: String = "127.0.0.1") {
         activeSession?.close()
         session = null
         _status.value = ConnectionStatus.Idle
+        _engineStopped.value = false
         _hello.value = null
         _state.value = null
         _taskInfo.value = emptyMap()
@@ -142,6 +151,7 @@ class EngineClient(private val host: String = "127.0.0.1") {
     private suspend fun connectionLoop() {
         var backoff = 500L
         var first = true
+        var refused = 0
         while (currentCoroutineContext().isActive) {
             _status.value = if (first) ConnectionStatus.Connecting else ConnectionStatus.Reconnecting
             first = false
@@ -154,6 +164,9 @@ class EngineClient(private val host: String = "127.0.0.1") {
             } catch (e: Exception) {
                 if (currentCoroutineContext().isActive) _lastError.value = e.message ?: e.javaClass.simpleName
                 Log.d(TAG, "session ended: $e")
+                // ECONNREFUSED: nothing listens on the port any more
+                refused = if (e is java.net.ConnectException) refused + 1 else 0
+                _engineStopped.value = refused >= REFUSED_BEFORE_STOPPED
             } finally {
                 if (session === s) session = null
                 if (activeSession === s) activeSession = null
@@ -189,6 +202,7 @@ class EngineClient(private val host: String = "127.0.0.1") {
         session = s
         _hello.value = hello
         _lastError.value = null
+        _engineStopped.value = false
 
         // Read loop runs concurrently with the initial sync requests.
         val syncJob = scope.launch { initialSync() }
@@ -323,8 +337,17 @@ class EngineClient(private val host: String = "127.0.0.1") {
     suspend fun stopTask() = tryRequest("stopTask")
     /** Stops [task] if it runs, or removes it from the queue. */
     suspend fun stopTask(task: String) = tryRequest("stopTask", buildJsonObject { put("task", task) })
-    suspend fun pause() = tryRequest("pause")
+    /**
+     * [auto]: the floating panel's pause. The engine ties it to this connection and resumes by itself if the
+     * connection closes, so an app that dies with the panel open can't leave a task paused for good.
+     */
+    suspend fun pause(auto: Boolean = false) = tryRequest("pause", if (auto) buildJsonObject { put("auto", true) } else null)
     suspend fun resume() = tryRequest("resume")
+
+    /** [resume] on the client's own scope: still sent when the caller's scope (a stopping service) is cancelled. */
+    fun resumeInBackground() {
+        scope.launch { resume()?.let { Log.w(TAG, "resume failed: $it") } }
+    }
     suspend fun setTriggerEnabled(task: String, enabled: Boolean) =
         tryRequest("setTriggerEnabled", buildJsonObject { put("task", task); put("enabled", enabled) })
 
@@ -354,6 +377,8 @@ class EngineClient(private val host: String = "127.0.0.1") {
     companion object {
         private const val TAG = "EngineClient"
         const val MAX_LOGS = 2000
+        /** Refused attempts in a row (about 3.5 s with the back-off) before [engineStopped]. */
+        const val REFUSED_BEFORE_STOPPED = 3
 
         /**
          * One-shot handshake on a temporary socket: returns the engine's hello, or null if nothing

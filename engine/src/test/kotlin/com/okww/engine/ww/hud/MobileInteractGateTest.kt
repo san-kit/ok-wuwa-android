@@ -25,7 +25,7 @@ import kotlin.test.assertTrue
 
 /**
  * The shortcut in front of the interaction-entry search (Auto Pick looks for it ten times a second): a region with too
- * few white pixels is skipped, a region that shows the entry never is. World frame captured on the phone; the entry's
+ * few white pixels is skipped, a region that shows the entry never is. A world frame from the game; the entry's
  * icon is drawn where the game shows it.
  */
 class MobileInteractGateTest {

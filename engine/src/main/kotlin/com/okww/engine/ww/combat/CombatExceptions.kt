@@ -10,3 +10,6 @@ open class CharDeadException(message: String) : NotInCombatException(message)
 
 /** The team was revived; interrupts the current combat context so the task can re-enter. */
 open class CharRevivedException(message: String) : CharDeadException(message)
+
+/** Phone: the whole team was defeated in a team challenge, and its "Challenge Failed" screen was left through Exit. */
+open class ChallengeFailedException(message: String) : CharDeadException(message)

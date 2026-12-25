@@ -103,10 +103,10 @@ class ReadmeShotsTest {
             if (it.id == "DailyTask") it.copy(status = if (paused) "Paused" else "Running", info = info("Log" to runLog, "Waveplates" to 120, "Daily points" to "60 / 100"))
             else it
         }
-        return EngineState("4.0.1", paused = paused, currentTask = "DailyTask", capture = CaptureInfo(2400, 1080, "display 0", 30.0), game = GameInfo("com.kurogame.wutheringwaves.global", true), tasks = all)
+        return EngineState("4.0.02", paused = paused, currentTask = "DailyTask", capture = CaptureInfo(2400, 1080, "display 0", 30.0), game = GameInfo("com.kurogame.wutheringwaves.global", true), tasks = all)
     }
-    private val idle = EngineState("4.0.1", capture = CaptureInfo(2400, 1080, "display 0", 30.0), game = GameInfo("com.kurogame.wutheringwaves.global", true), tasks = tasks + triggers)
-    private val hello = Hello("4.0.1", 4000100, 4242)
+    private val idle = EngineState("4.0.02", capture = CaptureInfo(2400, 1080, "display 0", 30.0), game = GameInfo("com.kurogame.wutheringwaves.global", true), tasks = tasks + triggers)
+    private val hello = Hello("4.0.02", 4000200, 4242)
     private val allPerms = PermissionState(overlay = true, notifications = true, batteryUnrestricted = true)
 
     /** A whole page: the app's top bar and bottom navigation around [content]. */

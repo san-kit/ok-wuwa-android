@@ -209,7 +209,8 @@ class ScriptApi(private val task: BaseWWTask, private val cx: Context, private v
             if (first is Scriptable && toBox(first) != null) {
                 task.clickBox(toBox(first), afterSleep = a.dbl(1, "after_sleep", 0.0))
             } else if (!a.has(0, "x") && !a.has(1, "y")) {
-                task.click(afterSleep = a.dbl(2, "after_sleep", 0.0))
+                // the screen centre, as documented (a task's click() without coordinates is a normal attack on the phone)
+                task.click(task.widthOfScreen(0.5).toDouble(), task.heightOfScreen(0.5).toDouble(), afterSleep = a.dbl(2, "after_sleep", 0.0))
             } else {
                 val (x, y) = px(a.reqDbl(0, "x"), a.reqDbl(1, "y"))
                 task.click(x, y, afterSleep = a.dbl(2, "after_sleep", 0.0), downTime = a.dbl(3, "down_time", 0.2))

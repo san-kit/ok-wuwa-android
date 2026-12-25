@@ -80,6 +80,10 @@ open class BaseCombatTask : CombatCheck() {
     open val ownsSwitchHealerConfig: Boolean get() = false
 
     companion object {
+        /** Phone: seconds in a fight with no current character (party unreadable) before attacking meanwhile. */
+        const val NO_CHAR_ATTACK_AFTER = 1.0
+        /** Phone: seconds of switch attempts with no portrait readable before the current character fights on. */
+        const val SWITCH_UNREADABLE_GIVE_UP = 1.0
         const val CD_OCR_REFERENCE_ASPECT_RATIO = 16.0 / 9
         /** Cooldown readings are reused this long while the same buttons show digits. */
         const val CD_OCR_REUSE_SECONDS = 1.5
@@ -87,6 +91,9 @@ open class BaseCombatTask : CombatCheck() {
         /** Seconds without concerto gain (target locked) before walking toward the target. */
         const val APPROACH_IDLE_SECONDS = 4.0
         const val APPROACH_SECONDS = 1.2
+
+        /** Seconds between party reads in a fight while a member is not identified (see identifyUnknownMember). */
+        const val IDENTIFY_INTERVAL = 0.5
 
         val CD_OCR_SLOTS = listOf(
             Triple("resonance", 0.82, 0.86),
@@ -125,8 +132,14 @@ open class BaseCombatTask : CombatCheck() {
 
     open fun resetCombatState(reason: String = "combat reset") {
         resetToFalse(reason)
-        chars = mutableListOf(null, null, null)
+        clearChars()
         freezeDurations = ArrayList()
+    }
+
+    /** Forgets the characters of the last fight; they are loaded from the party tracker again. */
+    fun clearChars() {
+        chars = mutableListOf(null, null, null)
+        charsSynced = false
     }
 
     /** Records a freeze; [duration] -1 = until now. Only freezes longer than [freezeTime] count. */
@@ -661,10 +674,28 @@ open class BaseCombatTask : CombatCheck() {
             switchHealer()
         }
         infoSet("Combat Count", ((infoGet("Combat Count") as? Number)?.toInt() ?: 0) + 1)
+        var noCharSince = 0.0
+        var noCharAttacking = false
         try {
             while (inCombat()) {
                 logger.debug("combat_once loop $chars")
-                getCurrentChar()!!.perform()
+                val current = getCurrentChar()
+                if (current == null) {
+                    // phone: the party HUD can be unreadable for a frame (as in AutoCombatTask); upstream throws here.
+                    // For longer, attack meanwhile: standing still in a team challenge gets the team defeated.
+                    val now = timeNow()
+                    if (noCharSince == 0.0) noCharSince = now
+                    else if (now - noCharSince > NO_CHAR_ATTACK_AFTER) {
+                        if (!noCharAttacking) logger.info("combat_once: no current character, attacking until the party is read again")
+                        noCharAttacking = true
+                        click(interval = 0.2)
+                    }
+                    nextFrame()
+                    continue
+                }
+                noCharSince = 0.0
+                noCharAttacking = false
+                current.perform()
             }
             val revivePopup = "revive_confirm_hcenter_vcenter"
             if (findOne(revivePopup, threshold = 0.8) != null && !inTeam().inTeam) {
@@ -679,9 +710,20 @@ open class BaseCombatTask : CombatCheck() {
             logger.info("combat_once out of combat break $e")
         }
         combatEnd()
+        leaveIfChallengeFailed()
         if (switchHealerEnabled()) switchHealer()
         waitInTeamAndWorld(timeOut = 10.0, raiseIfNotFound = false)
         return result
+    }
+
+    /**
+     * Phone: a fight that ended on "Challenge Failed" (the whole team down in a team challenge). That screen ignores
+     * BACK: leaves through Exit (never Restart) and raises [ChallengeFailedException].
+     */
+    open fun leaveIfChallengeFailed() {
+        if (!leaveChallengeFailed()) return
+        waitInTeamAndWorld(timeOut = 60.0, raiseIfNotFound = false)
+        throw ChallengeFailedException(tr("Challenge failed: the team was defeated."))
     }
 
     /** Runs in growing circles trying to pick an echo. */
@@ -898,6 +940,8 @@ open class BaseCombatTask : CombatCheck() {
                 "has_intro ${switchTo.hasIntro} has_sub_dps_intro ${switchTo.hasSubDpsIntro} current_con $currentCon"
         )
         var lastClick = 0.0
+        var tappedPortrait = false
+        var unreadableSince = 0.0
         val start = timeNow()
         while (true) {
             var (inTeam, currentIndex, _) = inTeam()
@@ -929,12 +973,30 @@ open class BaseCombatTask : CombatCheck() {
                     continue
                 }
                 if (now - lastClick > 0.1) {
-                    sendKey("${switchTo.index + 1}")
+                    if (sendKey("${switchTo.index + 1}")) tappedPortrait = true
                     sleep(0.001)
                     lastClick = now
                     logDebug("switch not detected, send click")
                     click()
                     sleep(0.001)
+                    // Phone: no member's portrait readable and nothing tapped yet. After Augusta's majesty the portraits
+                    // stay unreadable for ~8-11 s; the current character fights on and switches later (as upstream does
+                    // when it finds no one to switch to).
+                    if (!tappedPortrait && inTeam && !scene.team.anyMemberVisible(this)) {
+                        if (unreadableSince == 0.0) unreadableSince = now
+                        else if (now - unreadableSince > SWITCH_UNREADABLE_GIVE_UP) {
+                            logger.info("switch: no portrait readable for ${"%.1f".format(now - start)}s, $currentChar fights on")
+                            // what the HUD shows then (kept on the phone like the error screenshots, one per 5 min)
+                            if (now - lastUnreadableShot > 300) {
+                                lastUnreadableShot = now
+                                screenshot("switch_portraits_unreadable_$currentChar")
+                            }
+                            switchTo.hasIntro = false
+                            switchTo.hasSubDpsIntro = false
+                            currentChar.continuesNormalAttack(0.2)
+                            return
+                        }
+                    } else unreadableSince = 0.0
                 }
                 val t = inTeam()
                 inTeam = t.inTeam
@@ -1039,8 +1101,25 @@ open class BaseCombatTask : CombatCheck() {
         if (_inCombat) {
             nextFrame()
             if (!inCombat()) raiseNotInCombat("sleep check not in combat")
+            identifyUnknownMember()
             approachTargetIfIdle()
         }
+    }
+
+    private var identifyCheckTime = 0.0
+
+    /**
+     * Phone: the member on the field when the fight began has no portrait until it is switched out, and the rotations
+     * read the party only now and then (at a switch, after a liberation). While a member is unknown, read the portraits
+     * twice a second: a member identified here is re-created as its own character by [inTeam].
+     */
+    open fun identifyUnknownMember() {
+        val members = scene.team.members
+        if (members.size < 3 || members.none { it.name == null }) return
+        val now = timeNow()
+        if (now - identifyCheckTime < IDENTIFY_INTERVAL) return
+        identifyCheckTime = now
+        inTeam()
     }
 
     /** Raises NotInCombatException when combat ended. */
@@ -1141,6 +1220,12 @@ open class BaseCombatTask : CombatCheck() {
 
     private var syncedTeamVersion = -1
 
+    /** [chars] were built from the tracker in this fight, also when no member was known ([null, null]). */
+    private var charsSynced = false
+
+    /** Last screenshot of a switch given up because no portrait was readable. */
+    private var lastUnreadableShot = 0.0
+
     /** Rebuilds [chars] from the tracker members (same objects for unchanged members). */
     open fun syncCharsWithTeam(currentIndex: Int, reset: Boolean = true) {
         val team = scene.team
@@ -1160,12 +1245,17 @@ open class BaseCombatTask : CombatCheck() {
             }
         }
         syncedTeamVersion = team.version
+        charsSynced = true
     }
 
-    /** Keeps [chars] in step with the tracker while fighting (a member is identified after the first switch). */
+    /**
+     * Keeps [chars] in step with the tracker while fighting (a member is identified after the first switch). Also when
+     * every char is null: a tracker reset mid-fight rebuilds them from the empty team, and the members it names again
+     * must still be loaded, or no one fights until the team is defeated.
+     */
     override fun inTeam(): TeamState {
         val t = super.inTeam()
-        if (t.inTeam && scene.team.version != syncedTeamVersion && chars.any { it != null }) {
+        if (t.inTeam && scene.team.version != syncedTeamVersion && charsSynced) {
             logger.info("party changed ${scene.team.members}, updating chars")
             syncCharsWithTeam(t.current, reset = false)
         }

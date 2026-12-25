@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -79,10 +78,10 @@ class UiShotsTest {
     private fun running(id: String = "DailyTask", paused: Boolean = false): EngineState {
         val all = (tasks + triggers).map { if (it.id == id) it.copy(status = if (paused) "Paused" else "Running", info = info("Log" to "Claiming the Battle Pass rewards", "Waveplates" to 180, "Daily points" to "80 / 100")) else it }
             .map { if (it.id == "TacetTask") it.copy(status = "In Queue") else it }
-        return EngineState("4.0.1", paused = paused, currentTask = id, capture = CaptureInfo(2376, 1080, "display 0", 29.8), game = GameInfo("com.kurogame.wutheringwaves.global", true), tasks = all)
+        return EngineState("4.0.02", paused = paused, currentTask = id, capture = CaptureInfo(2376, 1080, "display 0", 29.8), game = GameInfo("com.kurogame.wutheringwaves.global", true), tasks = all)
     }
-    private val idle = EngineState("4.0.1", capture = CaptureInfo(2376, 1080, "display 0", 30.0), game = GameInfo("com.kurogame.wutheringwaves.global", false), tasks = tasks + triggers)
-    private val hello = Hello("4.0.1", 4000100, 4242)
+    private val idle = EngineState("4.0.02", capture = CaptureInfo(2376, 1080, "display 0", 30.0), game = GameInfo("com.kurogame.wutheringwaves.global", false), tasks = tasks + triggers)
+    private val hello = Hello("4.0.02", 4000200, 4242)
     private val allPerms = PermissionState(overlay = true, notifications = true, batteryUnrestricted = true)
 
     @Composable

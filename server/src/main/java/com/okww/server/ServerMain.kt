@@ -9,6 +9,7 @@ import com.okww.engine.core.DirTemplateSource
 import com.okww.engine.core.Log
 import com.okww.engine.core.LogLevel
 import com.okww.engine.core.LogSink
+import com.okww.engine.core.Shell
 import com.okww.engine.core.ZipTemplateSource
 import com.okww.engine.ocr.OcrOptions
 import com.okww.engine.ocr.PaddleOcr
@@ -113,7 +114,7 @@ object ServerMain {
             ocrProvider = ocrProvider,
             detectorProvider = detectorProvider,
         )
-        val ipc = IpcServer(port, token, engine::helloJson, engine::handle)
+        val ipc = IpcServer(port, token, engine::helloJson, { id, cmd, args -> engine.handle(cmd, args, id) }, engine::onClientClosed)
         try {
             ipc.start()
         } catch (t: Throwable) {
@@ -279,11 +280,6 @@ class AndroidPlatform(
     }
 
     companion object {
-        fun shell(cmd: String): String {
-            val p = ProcessBuilder("sh", "-c", cmd).redirectErrorStream(true).start()
-            val out = p.inputStream.bufferedReader().readText()
-            p.waitFor(10, TimeUnit.SECONDS)
-            return out
-        }
+        fun shell(cmd: String): String = Shell.run(cmd)
     }
 }

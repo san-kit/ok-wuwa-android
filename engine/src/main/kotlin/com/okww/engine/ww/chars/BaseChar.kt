@@ -2,6 +2,7 @@ package com.okww.engine.ww.chars
 
 import com.okww.engine.ww.hud.MobileActionIcon
 import com.okww.engine.ww.hud.MobileCombatHud
+import com.okww.engine.ww.hud.MobileHud
 import com.okww.engine.core.Box
 import com.okww.engine.core.Logger
 import com.okww.engine.core.truthy
@@ -770,7 +771,12 @@ open class BaseChar(
             if (inTeam && currentIndex != index) {
                 for (char in task.chars) if (char != null) char.isCurrentChar = char.index == currentIndex
                 break
-            } else task.sendKey(nextChar)
+            }
+            // Phone: the member is downed, its portrait opened the revival item popup (PC: its number key). Tapping on
+            // for 6 s closed and reopened it, so the check for it after the fight missed it and Farm 4C Echo "finished"
+            // without fighting. Hand over to the dead-character handling (revive at a beacon, or stop).
+            if (MobileHud.revivePopup(task)) task.raiseNotInCombat("switch_other_char: member $nextChar is downed")
+            task.sendKey(nextChar)
             sleep(0.2, false)
         }
         logger.debug("switch_other_char on_combat_end $index switch end")

@@ -60,7 +60,7 @@ object Notifications {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    fun status(context: Context, status: ConnectionStatus, state: EngineState?, log: String?): Notification {
+    fun status(context: Context, status: ConnectionStatus, state: EngineState?, log: String?, engineStopped: Boolean = false): Notification {
         val current = state?.task(state.currentTask)
         val title = when (status) {
             ConnectionStatus.Connected -> when {
@@ -69,7 +69,8 @@ object Notifications {
                 else -> "Engine idle"
             }
             ConnectionStatus.Connecting -> "Connecting to the engine…"
-            ConnectionStatus.Reconnecting -> "Engine disconnected — reconnecting…"
+            ConnectionStatus.Reconnecting ->
+                if (engineStopped) "Engine stopped — open the app to start it again" else "Engine disconnected — reconnecting…"
             ConnectionStatus.Idle -> "Engine not connected"
         }
         val text = when {

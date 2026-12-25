@@ -240,7 +240,12 @@ class TaskExecutor(
     /** The game left the foreground (another app, home screen): never act on what is on screen then. */
     private fun inBackground() = !debugMode && !host.isGameInFront()
 
-    /** Blocks until the game is in the foreground again; lifts held touches first. Stop requests still work. */
+    /**
+     * Blocks until the game is in the foreground again; lifts held touches first. Stop requests still work. A pause
+     * is left to the caller (its own loop waits for it once the game is back): checking it here meant sleep(), which
+     * comes straight back here while the game is away, and a paused task in the background nested until the thread
+     * ran out of stack (4.0.1: a StackOverflowError, or the engine killed by SIGSEGV).
+     */
     private fun waitGameInFront() {
         if (!inBackground()) return
         interaction.releaseAll()
@@ -249,16 +254,21 @@ class TaskExecutor(
         val t0 = System.currentTimeMillis()
         try {
             while (!exit.get() && inBackground()) {
-                checkEnabled()
+                checkEnabled(checkPause = false)
                 currentTask?.takeIf { !it.isTrigger }?.let { host.onGameInBackground(it) }
                 synchronized(wakeLock) { wakeLock.wait(500) }
             }
         } finally {
             blockedMs += System.currentTimeMillis() - t0
+            // paused meanwhile: sleep() moves its end past this wait already, so the resume adds only the time
+            // paused from now on (adding all of it again left the task idle after a resume for as long as the
+            // game had been away)
+            synchronized(wakeLock) { if (paused && pauseStart > 0) pauseStart = System.currentTimeMillis() }
         }
         Log.i(tag, "game is in the foreground again")
         host.onTaskStateChanged()
-        resetScene()
+        checkEnabled(checkPause = false)
+        resetScene(false)
     }
 
     /** Capture a fresh frame (newer than now), waiting up to [timeOut] seconds. */
@@ -496,6 +506,30 @@ class TaskExecutor(
 
     private fun execute() {
         Log.i(tag, "executor thread started")
+        // executeLoop() catches errors per task; anything thrown outside that (picking the next task, or a
+        // notification or screenshot from inside a catch block) used to end this thread for good: the engine kept
+        // answering the app, but no task or trigger ran again until it was restarted
+        while (!exit.get()) {
+            try {
+                executeLoop()
+                break
+            } catch (t: Throwable) {
+                if (exit.get()) break
+                Log.e(tag, "executor loop error, carrying on: ${t.message ?: t.javaClass.simpleName}", t)
+                try {
+                    Thread.sleep(500)
+                } catch (_: InterruptedException) {
+                }
+            }
+        }
+        for (t in allTasks()) try {
+            t.onDestroy()
+        } catch (_: Throwable) {
+        }
+        Log.i(tag, "executor thread exited")
+    }
+
+    private fun executeLoop() {
         while (!exit.get()) {
             val version = synchronized(wakeLock) { wakeVersion }
             if (paused) {
@@ -580,11 +614,6 @@ class TaskExecutor(
                 if (!isTrigger) host.onTaskStateChanged()
             }
         }
-        for (t in allTasks()) try {
-            t.onDestroy()
-        } catch (_: Throwable) {
-        }
-        Log.i(tag, "executor thread exited")
     }
 
     // ---------------------------------------------------------------- screenshots

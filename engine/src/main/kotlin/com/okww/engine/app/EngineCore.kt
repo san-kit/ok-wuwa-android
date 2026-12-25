@@ -515,7 +515,23 @@ class EngineCore(
 
     private val ok: JsonElement = JsonObject(emptyMap())
 
-    fun handle(cmd: String, args: JsonObject): JsonElement = when (cmd) {
+    /**
+     * The connection whose floating panel paused the engine (`pause` with `auto`), -1 when none. The pause belongs to
+     * that panel: when its connection closes (the app crashed or was killed with the panel open) the engine resumes,
+     * instead of staying paused mid-task with nobody left to resume it.
+     */
+    private val autoPauseClient = java.util.concurrent.atomic.AtomicLong(-1)
+
+    /** IpcServer: [clientId]'s connection closed. */
+    fun onClientClosed(clientId: Long) {
+        if (clientId < 0 || !autoPauseClient.compareAndSet(clientId, -1)) return
+        if (executor.paused) {
+            Log.i(tag, "the app that paused the engine for its floating panel disconnected, resuming")
+            executor.start()
+        }
+    }
+
+    fun handle(cmd: String, args: JsonObject, clientId: Long = -1): JsonElement = when (cmd) {
         "ping" -> buildJsonObject { put("time", System.currentTimeMillis()) }
         "getState" -> stateJson()
         "startTask" -> {
@@ -548,9 +564,12 @@ class EngineCore(
             onTaskStateChanged(); ok
         }
         "pause" -> {
+            // auto: the floating panel's pause, released when its connection closes; any other pause stays
+            autoPauseClient.set(if (args.bool("auto") == true) clientId else -1)
             executor.pause(); interaction.releaseAll(); ok
         }
         "resume" -> {
+            autoPauseClient.set(-1)
             executor.start(); ok
         }
         "setConfig" -> {

@@ -67,11 +67,11 @@ class EngineService : LifecycleService() {
 
         // Status notification, rate limited to ~1 update/s (info events can be frequent).
         lifecycleScope.launch {
-            combine(client.status, client.state, client.taskInfo) { status, state, info ->
+            combine(client.status, client.state, client.taskInfo, client.engineStopped) { status, state, info, stopped ->
                 val log = state?.currentTask?.let { info[it]?.get("Log")?.displayString() }
-                Triple(status, state, log)
-            }.distinctUntilChanged().collect { (status, state, log) ->
-                nm.notify(Notifications.ID_STATUS, Notifications.status(this@EngineService, status, state, log))
+                StatusNote(status, state, log, stopped)
+            }.distinctUntilChanged().collect { (status, state, log, stopped) ->
+                nm.notify(Notifications.ID_STATUS, Notifications.status(this@EngineService, status, state, log, stopped))
                 delay(1_000)
             }
         }
@@ -342,3 +342,6 @@ class EngineService : LifecycleService() {
         }
     }
 }
+
+/** What the status notification shows. */
+private data class StatusNote(val status: ConnectionStatus, val state: EngineState?, val log: String?, val engineStopped: Boolean)

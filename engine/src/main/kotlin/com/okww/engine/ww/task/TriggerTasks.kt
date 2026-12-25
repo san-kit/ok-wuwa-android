@@ -16,6 +16,9 @@ open class AutoPickTask : BaseWWTask() {
         defaultConfig["Pick Up Black List"] = listOf("开始合成", "领取奖励", "Claim", "合成台", "开始烹饪")
     }
 
+    /** When [sendFs] last pressed F (for [cancelClaimDialog]). */
+    private var lastFsTime = 0.0
+
     fun sendFs() {
         scene.resetAbyssStart()
         sendKey("f")
@@ -24,10 +27,40 @@ open class AutoPickTask : BaseWWTask() {
         sleep(0.2)
         sendKey("f")
         sleep(0.2)
+        lastFsTime = timeNow()
+    }
+
+    /**
+     * Black-list entries block every interaction whose text contains them. Upstream compares the whole OCR line: the
+     * English boss reward entry reads as one line "Claim Rewards", so "Claim" never matched and Auto Pick opened the
+     * 60-Waveplate claim dialog.
+     */
+    fun blackListMatch(blackList: List<String>): List<Regex> =
+        blackList.map { Regex(Regex.escape(it), RegexOption.IGNORE_CASE) }
+
+    /**
+     * Safety net after [sendFs]: the reward claim dialog ("Claiming rewards will consume 60 Waveplates") is cancelled.
+     * Upstream leaves it open, and a later tap on its Confirm spends the Waveplates. It shows ~0.8 s after the press,
+     * so the next runs look for it instead of waiting. Taps Cancel (Back did not always close it on the phone).
+     */
+    fun cancelClaimDialog(): Boolean {
+        if (timeNow() - lastFsTime > CLAIM_DIALOG_WINDOW) return false
+        hasClaim() ?: return false
+        logInfoQuiet("Auto Pick opened a reward claim dialog (Waveplates), cancelling it")
+        sleep(0.5) // input is ignored while the dialog opens
+        val cancel = hasClaim()
+        if (cancel != null) clickBox(cancel, relativeX = CLAIM_CANCEL_RELATIVE_X, afterSleep = 0.5)
+        if (hasClaim() != null) {
+            sendKey("esc")
+            sleep(0.5)
+        }
+        lastFsTime = 0.0
+        return true
     }
 
     /** Interaction list (PC F prompt, see BaseWWTask.findInteractIcon). Python returns True/False/None. */
     override fun run(): Any? {
+        if (cancelClaimDialog()) return false
         // Phone: the interaction entry is searched in a large area (PC: the F glyph in a small box). Checked on every
         // captured frame (up to 120 a second) that cost three CPU cores; ten checks a second, Auto Combat's pace,
         // still catch every pick-up (a found entry is handled within this run).
@@ -64,7 +97,7 @@ open class AutoPickTask : BaseWWTask() {
             } else {
                 val blackList = config.getList("Pick Up Black List")
                 if (blackList.isNotEmpty()) {
-                    f = findFWithText(blackList)
+                    f = findFWithText(blackListMatch(blackList))
                     if (f != null) {
                         logInfoQuiet("found Pick Up Black List: $f")
                         combat.checkAbyssStart(true)
@@ -83,6 +116,15 @@ open class AutoPickTask : BaseWWTask() {
 
 /** Seconds between Auto Pick checks on the phone. */
 const val PHONE_TRIGGER_INTERVAL = 0.1
+
+/** Seconds after Auto Pick's F presses in which a reward claim dialog is cancelled. */
+const val CLAIM_DIALOG_WINDOW = 3.0
+
+/**
+ * Cancel's center relative to the `claim_cancel_button_hcenter_vcenter` match (the button's left end, 42 px wide):
+ * frame x 686 + 4.5 * 42 = 875 is the middle of Cancel (702-1049); Confirm starts at 1316.
+ */
+const val CLAIM_CANCEL_RELATIVE_X = 4.5
 
 /** Port of src/task/AutoLoginTask.py. */
 open class AutoLoginTask : BaseWWTask() {

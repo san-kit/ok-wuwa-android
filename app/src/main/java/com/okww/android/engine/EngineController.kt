@@ -158,7 +158,10 @@ class EngineController(
     private suspend fun doStart(forceRestart: Boolean) {
         val token = settings.token.value
         _phase.value = EnginePhase.Working("Looking for a running engine…")
-        val existing = EngineClient.probe(token, port)
+        var existing = EngineClient.probe(token, port)
+        // A busy engine can answer late. Ask again with more time before taking it for one started with another
+        // token: that branch kills it, and a healthy engine in the middle of a task would be lost.
+        if (existing == null && EngineClient.portOpen(port)) existing = EngineClient.probe(token, port, timeoutMs = 6_000)
         if (existing != null) {
             if (!forceRestart && matchesApk(existing)) {
                 attach()

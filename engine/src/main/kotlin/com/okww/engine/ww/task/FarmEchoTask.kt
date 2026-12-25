@@ -7,6 +7,7 @@ import com.okww.engine.core.truthy
 import com.okww.engine.task.ConfigType
 import com.okww.engine.task.TaskDisabledException
 import com.okww.engine.task.WaitFailedException
+import com.okww.engine.ww.MobileInteraction
 import com.okww.engine.ww.chars.BaseChar
 import com.okww.engine.ww.combat.BaseCombatTask
 import com.okww.engine.ww.combat.CharDeadException
@@ -67,6 +68,11 @@ open class FarmEchoTask : BaseCombatTask(), WWOneTimeTask {
         "罗蕾莱" to mapOf("name" to "(罗蕾莱|夜之女皇)", "set_night" to true),
     )
     var isRevived = false
+
+    companion object {
+        /** Phone: seconds to wait (tapping lock-on) for the first fight after entering a boss arena. */
+        const val REALM_START_WAIT = 20.0
+    }
 
     init {
         defaultConfig["Teleport to Boss"] = "No"
@@ -186,6 +192,7 @@ open class FarmEchoTask : BaseCombatTask(), WWOneTimeTask {
                 inRealmCheck(60.0)
                 logDebug("start farming $count ${pyBool(_inRealm)}")
                 if (!isRevived) manageBossInteractions() else isRevived = false
+                val enteredBossRealm = _justEnteredBossRealm
                 if (_justEnteredBossRealm) {
                     _justEnteredBossRealm = false
                 } else if (!inCombat()) {
@@ -217,7 +224,7 @@ open class FarmEchoTask : BaseCombatTask(), WWOneTimeTask {
                 logInfo(tr("combat_wait_time: {combat_wait_time}").pyFormat("combat_wait_time" to formatG(combatWaitTime)))
                 checkBossName()
 
-                combatOnce(waitCombatTime = 5.0, raiseIfNotFound = false)
+                fightRound(enteredBossRealm)
 
                 val dropped: Boolean
                 if (pickEcho()) {
@@ -414,6 +421,20 @@ open class FarmEchoTask : BaseCombatTask(), WWOneTimeTask {
         waitInTeamAndWorld(timeOut = 120.0)
         sleep(2.0)
         return isTeam
+    }
+
+    /**
+     * The round's fight (upstream: `combat_once(wait_combat_time=5, raise_if_not_found=False)`). Phone, first fight after
+     * entering a boss arena: some bosses (Thundering Mephis) idle there until locked on or approached, so the 5 s wait
+     * ended the round without a fight and the echo search took the idle boss for an echo. Wait longer and tap lock-on
+     * meanwhile (waitCombat's target mode).
+     */
+    open fun fightRound(enteredBossRealm: Boolean) {
+        if (enteredBossRealm && executor.interaction is MobileInteraction) {
+            combatOnce(waitCombatTime = REALM_START_WAIT, raiseIfNotFound = false, target = true)
+        } else {
+            combatOnce(waitCombatTime = 5.0, raiseIfNotFound = false)
+        }
     }
 
     fun walkAfterBossTeleport(): String {

@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version 4.0.1" src="https://img.shields.io/badge/version-4.0.1-1c1c1e">
+  <img alt="Version 4.0.02" src="https://img.shields.io/badge/version-4.0.02-1c1c1e">
   <img alt="Android 11+" src="https://img.shields.io/badge/Android-11%2B-1c1c1e">
   <img alt="Root required" src="https://img.shields.io/badge/root-required-1c1c1e">
   <img alt="arm64-v8a" src="https://img.shields.io/badge/ABI-arm64--v8a-1c1c1e">
@@ -84,7 +84,7 @@ you set up yourself.
 
 ## Install
 
-1. Download `OK-WUWA-4.0.1.apk` from the [latest release](../../releases/latest) and install it (allow installs
+1. Download `OK-WUWA-4.0.02.apk` from the [latest release](../../releases/latest) and install it (allow installs
    from your browser or file manager when Android asks).
 2. Open **OK-WUWA**. On **Home › Setup**, tap **Check** and allow the root prompt (Magisk, KernelSU or APatch),
    then **Grant all with root**. That grants the overlay and notification permissions and unrestricted battery use,

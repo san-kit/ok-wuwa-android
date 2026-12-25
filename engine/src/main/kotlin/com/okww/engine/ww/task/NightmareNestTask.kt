@@ -4,6 +4,7 @@ import com.okww.engine.core.Box
 import com.okww.engine.core.pyRound
 import com.okww.engine.task.ConfigType
 import com.okww.engine.ww.combat.BaseCombatTask
+import com.okww.engine.ww.combat.ChallengeFailedException
 import com.okww.engine.ww.combat.CharRevivedException
 import org.opencv.core.Core
 import org.opencv.core.Mat
@@ -40,6 +41,8 @@ open class NightmareNestTask : BaseCombatTask(), WWOneTimeTask {
     val _nestDeaths = HashMap<String, Int>()
     var _nestTabOfCurrentNest = "go_nest"
     var _nestVisits = HashMap<String, Int>()
+    /** Defeated count of each nest when it was last picked in this run (part-cleared nests must make progress). */
+    val _nestDefeated = HashMap<String, Int>()
 
     /**
      * DailyTask replaces `nightmare_task.ensure_main` with a no-op (instance attribute) to keep the guidebook open;
@@ -66,6 +69,7 @@ open class NightmareNestTask : BaseCombatTask(), WWOneTimeTask {
         _captureSuccess = false
         _unreachableNests.clear()
         _nestDeaths.clear()
+        _nestDefeated.clear()
         startOneTimeTask()
         ensureMain(timeOut = 30.0)
         _initQueue()
@@ -83,6 +87,7 @@ open class NightmareNestTask : BaseCombatTask(), WWOneTimeTask {
         _captureSuccess = false
         _unreachableNests.clear()
         _nestDeaths.clear()
+        _nestDefeated.clear()
         startOneTimeTask()
         ensureMain(timeOut = 30.0)
         _initQueue()
@@ -152,6 +157,11 @@ open class NightmareNestTask : BaseCombatTask(), WWOneTimeTask {
             val needFind: Boolean?
             try {
                 needFind = combatOnce(waitCombatTime = waitCombatTime, target = true, raiseIfNotFound = false)
+            } catch (e: ChallengeFailedException) {
+                // Phone: the team was defeated and the challenge left through Exit; not this nest again in this run.
+                if (nest is NestTarget) _unreachableNests.add(nest.cacheKey)
+                logInfo(tr("nightmare nest: challenge failed, skip this nest for this run"), notify = true)
+                return
             } catch (e: CharRevivedException) {
                 if (nest is NestTarget) {
                     val deaths = (_nestDeaths[nest.cacheKey] ?: 0) + 1
@@ -353,10 +363,23 @@ open class NightmareNestTask : BaseCombatTask(), WWOneTimeTask {
             for (match in countRe.findAll(countBox.name ?: "")) {
                 val numerator = match.groupValues[1]
                 val denominator = match.groupValues[2]
-                if (numerator != denominator && denominator in listOf("24", "36", "48", "41") && numerator == "0") {
+                val defeated = numerator.toIntOrNull() ?: continue
+                // Upstream takes only untouched nests (0/N), so a visit cut short leaves the nest part-cleared for good:
+                // after a death ("death recovered, re-enter from F2 book") the row is no longer 0/N and is never
+                // re-entered (The Wastelands stayed at 15/36 after a member died there). The nests are team-challenge
+                // instances, and re-entering one starts with the remaining enemies at the entrance (Three Heroes'
+                // Crest at 15/36: the other 21 stood there and fell in 35 s). Part-cleared nests are farmed too, as
+                // long as every visit raises their count.
+                if (numerator != denominator && denominator in listOf("24", "36", "48", "41")) {
                     val cacheKey = _makeNestCacheKey(countBox, denominator)
                     if (cacheKey in _unreachableNests) {
                         logInfo(tr("skip cached unreachable nightmare nest: {cache_key}").pyFormat("cache_key" to cacheKey))
+                        continue
+                    }
+                    val lastDefeated = _nestDefeated[cacheKey]
+                    if (defeated > 0 && lastDefeated != null && defeated <= lastDefeated) {
+                        _unreachableNests.add(cacheKey)
+                        logInfo("nightmare nest: no progress at $numerator/$denominator, skip this run: $cacheKey")
                         continue
                     }
                     // A missed fight can return to the book with the same 0/N row still eligible and fresh
@@ -367,6 +390,7 @@ open class NightmareNestTask : BaseCombatTask(), WWOneTimeTask {
                         continue
                     }
                     _nestVisits[cacheKey] = visits + 1
+                    _nestDefeated[cacheKey] = defeated
                     logInfo(tr("{count_box} is not complete").pyFormat("count_box" to countBox))
                     countBox.x = widthOfScreen(0.9)
                     countBox.y = pyRound(countBox.y - countBox.height * 0.9)

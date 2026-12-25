@@ -40,7 +40,6 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.savedstate.SavedStateRegistry
@@ -173,17 +172,20 @@ class OverlayController(
 
     fun show() {
         if (attached) return
+        ensureOwner()
         root.addView(tab, FrameLayout.LayoutParams(tabW, tabH))
         placeTab(update = false)
         runCatching { wm.addView(root, params) }.onSuccess { attached = true }
         appContext.registerComponentCallbacks(configCallbacks)
-        owner = OverlayOwner().also { it.start() }
         jobs = listOf(
             scope.launch {
                 combine(client.status, client.state, client.taskInfo) { s, st, i -> Triple(s, st, i) }
                     .collect { (s, st, i) ->
                         status = s
-                        val newTask = st?.currentTask
+                        // a one-time task started (from the panel): get out of the way. Not a trigger: triggers take
+                        // turns as the current task all the time, and the panel's own pause reports whichever was
+                        // running, which closed the panel again the moment it opened
+                        val newTask = st?.currentTask?.takeIf { id -> st.triggerTasks.none { it.id == id } }
                         if (newTask != null && newTask != lastCurrentTask && expanded && settings.overlayAutoCollapse.value) {
                             setExpanded(false)
                         }
@@ -210,7 +212,8 @@ class OverlayController(
         tabJob?.cancel()
         if (autoPaused) {
             autoPaused = false
-            scope.launch { client.resume() }
+            // not on [scope]: hide() also runs while the service stops and its scope is cancelled
+            client.resumeInBackground()
         }
         runCatching { appContext.unregisterComponentCallbacks(configCallbacks) }
         if (attached) runCatching { wm.removeViewImmediate(root) }
@@ -219,6 +222,8 @@ class OverlayController(
         panelView = null
         owner?.stop()
         owner = null
+        root.setViewTreeLifecycleOwner(null)
+        root.setViewTreeSavedStateRegistryOwner(null)
         attached = false
         expanded = false
         panelVisible.targetState = false
@@ -253,8 +258,20 @@ class OverlayController(
         placeTab()
     }
 
+    /**
+     * Compose installs its recomposer on the window's root view and takes the lifecycle from there, not from the
+     * ComposeView: without an owner on [root] the panel throws "ViewTreeLifecycleOwner not found" the moment it is
+     * attached (the tab tap) and takes the app down. A service window has no activity to provide one.
+     */
+    private fun ensureOwner(): OverlayOwner = owner ?: OverlayOwner().also {
+        it.start()
+        owner = it
+        root.setViewTreeLifecycleOwner(it)
+        root.setViewTreeSavedStateRegistryOwner(it)
+    }
+
     private fun panel(): ComposeView = panelView ?: ComposeView(appContext).also { v ->
-        val o = owner ?: OverlayOwner().also { it.start(); owner = it }
+        val o = ensureOwner()
         v.setViewTreeLifecycleOwner(o)
         v.setViewTreeSavedStateRegistryOwner(o)
         v.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnLifecycleDestroyed(o.lifecycle))
@@ -262,10 +279,13 @@ class OverlayController(
             onClose = { setExpanded(false) },
             onPauseButton = ::onPauseButton,
             onKeepPaused = { keep ->
+                // the engine resumes the panel's (auto) pause when the app disconnects; a kept pause is a plain one
                 if (keep && autoPaused) {
                     autoPaused = false; keptPaused = true
+                    scope.launch { toastOnError(client.pause()) }
                 } else if (!keep && keptPaused && state?.paused == true) {
                     keptPaused = false; autoPaused = true
+                    scope.launch { toastOnError(client.pause(auto = true)) }
                 }
             },
             onStopCurrent = { scope.launch { toastOnError(client.stopTask()) } },
@@ -318,7 +338,7 @@ class OverlayController(
         autoPaused = true
         autoPausedAt = System.currentTimeMillis()
         scope.launch {
-            val err = client.pause()
+            val err = client.pause(auto = true)
             if (err != null) {
                 autoPaused = false
                 toastOnError(err)

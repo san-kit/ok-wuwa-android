@@ -45,7 +45,7 @@ open class AutoCombatTask : BaseCombatTask() {
     fun resetAutoCombat(reason: String) {
         resetCombatOnRun = false
         resetToFalse(reason)
-        chars = mutableListOf(null, null, null)
+        clearChars()
         freezeDurations = ArrayList()
     }
 
