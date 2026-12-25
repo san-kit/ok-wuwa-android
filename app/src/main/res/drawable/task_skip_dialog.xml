@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ok-wuthering-waves icons/tasks/skip-dialog.svg (original vector). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="32dp"
+    android:height="32dp"
+    android:viewportWidth="32"
+    android:viewportHeight="32">
+    <path
+        android:fillColor="#FFF2F0E9"
+        android:pathData="M4,4l18,12L4,28z" />
+    <path
+        android:fillColor="#FFF2F0E9"
+        android:pathData="M25.5,4h2a0.5,0.5 0,0 1,0.5 0.5v23a0.5,0.5 0,0 1,-0.5 0.5h-2a0.5,0.5 0,0 1,-0.5 -0.5v-23a0.5,0.5 0,0 1,0.5 -0.5z" />
+</vector>
